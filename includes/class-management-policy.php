@@ -18,6 +18,15 @@ final class EMCP_Tools_Management_Policy {
 	/** @var EMCP_Tools_Lease_Store|null Storage seam used by isolated tests. */
 	private static $store;
 
+	/**
+	 * @var array<int,array> Policies already read in this request, by site ID
+	 * (switch_to_blog() changes the options table). A static, never the options
+	 * cache, so a revoked manager is gone on the next request. save() clears it.
+	 * map_capability() runs for every manage_emcp_tools check, and building the
+	 * wp-admin menu makes about 25 of them.
+	 */
+	private static $request_policies = array();
+
 	/** Uncached storage avoids retaining a revoked manager in an options cache. */
 	private static function store(): EMCP_Tools_Lease_Store {
 		return self::$store ?? new EMCP_Tools_Lease_Options_Store();
@@ -58,7 +67,15 @@ final class EMCP_Tools_Management_Policy {
 	/** @return array|WP_Error Current local policy, without exposing storage diagnostics. */
 	public static function read() {
 		if ( self::locked_by_config() ) { return self::config_policy( constant( self::CONSTANT ) ); }
-		try { return self::decode( self::raw() ); }
+		// WP-CLI is skipped: one process (`wp mcp-adapter serve`) can outlive many policy changes.
+		$memo = ! ( defined( 'WP_CLI' ) && WP_CLI );
+		$site = function_exists( 'get_current_blog_id' ) ? get_current_blog_id() : 0;
+		if ( $memo && isset( self::$request_policies[ $site ] ) ) { return self::$request_policies[ $site ]; }
+		try {
+			$policy = self::decode( self::raw() );
+			if ( $memo ) { self::$request_policies[ $site ] = $policy; }
+			return $policy;
+		}
 		catch ( Throwable $error ) {
 			return new WP_Error( 'emcp_management_policy_unavailable', __( 'Management access could not be verified. Use the documented host recovery command.', 'emcp-tools' ), array( 'status' => 503 ) );
 		}
@@ -147,6 +164,7 @@ final class EMCP_Tools_Management_Policy {
 		if ( ( 'all_admins' === $mode && $users ) || ( 'allowlist' === $mode && ( ! $users || ! in_array( $actor, $users, true ) ) ) ) {
 			return new WP_Error( 'emcp_management_lockout', __( 'Keep your current administrator account in the selected managers.', 'emcp-tools' ), array( 'status' => 400 ) );
 		}
+		self::$request_policies = array();
 		try {
 			$raw = self::raw();
 			try { $current = self::decode( $raw ); }

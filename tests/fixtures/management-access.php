@@ -1,6 +1,6 @@
 <?php
 // Isolated transport harness: no WordPress bootstrap/test doubles from other suites.
-define( 'ABSPATH', __DIR__ ); define( 'EMCP_TOOLS_DIR', dirname( __DIR__, 2 ) . '/' ); define( 'WP_CLI', true ); define( 'EMCP_TOOLS_VERSION', '0.0.0' );
+define( 'ABSPATH', __DIR__ ); define( 'EMCP_TOOLS_DIR', dirname( __DIR__, 2 ) . '/' ); define( 'WP_CLI', 'request-memo' !== ( $argv[1] ?? '' ) ); define( 'EMCP_TOOLS_VERSION', '0.0.0' );
 set_error_handler( static function( $severity, $message ) { throw new RuntimeException( $message ); } );
 class WP_Error {
 	public function __construct( public $code, public $message, public $data = array() ) {}
@@ -40,8 +40,8 @@ require EMCP_TOOLS_DIR . 'includes/class-management-access.php';
 require EMCP_TOOLS_DIR . 'includes/admin/class-management-access-admin.php';
 require EMCP_TOOLS_DIR . 'includes/admin/rest/class-admin-rest-controller.php';
 class MemoryPolicyStore implements EMCP_Tools_Lease_Store {
-	public ?string $raw = null; public bool $fail = false; public bool $fault = false;
-	public function get( string $key ): ?string { if ($this->fault) { throw new RuntimeException('private database credentials'); } return $this->raw; }
+	public ?string $raw = null; public bool $fail = false; public bool $fault = false; public int $reads = 0;
+	public function get( string $key ): ?string { $this->reads++; if ($this->fault) { throw new RuntimeException('private database credentials'); } return $this->raw; }
 	public function insert( string $key, string $value ): bool { if ($this->fail || $this->raw !== null) { return false; } $this->raw=$value; return true; }
 	public function swap( string $key, string $old, string $new ): bool { if ($this->fail || $this->raw !== $old) { return false; } $this->raw=$new; return true; }
 	public function remove( string $key, string $old ): bool { return false; }
@@ -125,6 +125,14 @@ switch ($argv[1]) {
 		check(EMCP_Tools_Management_Policy::config_policy('1, 2')['users']===array(1,2));check(EMCP_Tools_Management_Policy::config_policy(array(3,1))['users']===array(1,3));
 		define('EMCP_TOOLS_MANAGEMENT_ADMINS','1,x');code(EMCP_Tools_Management_Policy::read(),'emcp_management_config_invalid');
 		$actor=1;check(!EMCP_Tools_Management_Access::can_manage());$actor=2;check(!EMCP_Tools_Management_Access::can_manage());check(EMCP_Tools_Management_Access::excludes(2));break;
+	case 'request-memo':
+		// Outside WP-CLI a request reads the policy once per site; save() makes the next read fetch it again.
+		function get_current_blog_id() { return $GLOBALS['blog_id']; } $blog_id=1;
+		check(save()['version']===1);$store->reads=0;$actor=2;
+		for($i=0;$i<25;$i++){check(!current_user_can('manage_emcp_tools'));}check($store->reads===1);
+		$saved=$store->raw;$blog_id=2;$store->raw=null;check(current_user_can('manage_emcp_tools'));check($store->reads===2); // Another site's row.
+		$blog_id=1;$store->raw=$saved;check(!EMCP_Tools_Management_Access::can_manage());check($store->reads===2);
+		$actor=1;check(save('all_admins',array(),1)['version']===2);$actor=2;check(EMCP_Tools_Management_Access::can_manage());check($store->reads===4);break;
 	default:throw new RuntimeException('Unknown scenario');
 }
 echo "PASS\n";

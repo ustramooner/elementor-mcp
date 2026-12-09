@@ -2,6 +2,10 @@
 
 All notable changes to MCP Tools for WordPress & Page Builders are documented in this file.
 
+## [Unreleased]
+
+- Improved: **wp-admin screens no longer read the management access list about 25 times per page.** Every `manage_emcp_tools` check read it from the database, and building the admin menu makes about 25 of them. It is now read once per request (once per site on Multisite). A change to the list still applies from the next request, and WP-CLI still reads it every time.
+
 ## [3.23.0] - 2026-12-05
 
 > The Crocoblock integration and four more Pro integrations (find and replace, Code Snippets, Search Console through Site Kit, Amelia notification templates), plus seven fixes from GitHub issues.
